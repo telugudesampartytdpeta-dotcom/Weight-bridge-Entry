@@ -78,13 +78,6 @@
       background: #f8fafc; border: 1px solid #cbd5e1; border-left: 4px solid #0f766e;
       border-radius: 8px; padding: 9px 12px; margin-bottom: 12px; font-size: 12.5px; color: #0f172a;
     }
-    .msg-box {
-      background: #eff6ff; border: 1px solid #93c5fd; border-left: 4px solid #2563eb;
-      border-radius: 10px; padding: 12px; margin-bottom: 14px; font-size: 13px;
-    }
-    .msg-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
-    .btn-sms { background: #2563eb; color: #fff; }
-    .btn-wa { background: #16a34a; color: #fff; }
     .slip-item {
       background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px;
       margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center;
@@ -167,17 +160,6 @@
         <button type="button" class="btn btn-save" onclick="saveEditedWbCredentials()">💾 Save All 20 Logins</button>
       </div>
 
-      <div id="farmerMsgDispatchBox" class="msg-box" style="display:none;">
-        <div style="font-weight:800; color:#1e3a8a; margin-bottom:6px;">📲 రైతు ఫోన్‌కు SMS మెసేజ్</div>
-        <textarea id="farmerMsgPreviewText" rows="4" style="font-size:12.5px;"></textarea>
-        <div class="msg-actions">
-          <a id="sendSmsLinkBtn" href="#" class="btn btn-sms">📱 SMS పంపండి</a>
-          <a id="sendWaLinkBtn" href="#" target="_blank" rel="noopener" class="btn btn-wa">💬 WhatsApp</a>
-          <button type="button" class="btn btn-sync" onclick="copyFarmerMsgText()">📋 Copy</button>
-          <button type="button" class="btn btn-cancel-edit" style="width:auto; margin:0; padding:8px 12px;" onclick="document.getElementById('farmerMsgDispatchBox').style.display='none'">✖ దాచు</button>
-        </div>
-      </div>
-
       <div class="stats-grid">
         <div class="stat-card">
           <div class="stat-label">Today Slips</div>
@@ -200,7 +182,6 @@
       <form class="form-card" id="kataEntryForm" onsubmit="event.preventDefault(); saveWeighmentSlip();">
         <div class="form-title" id="formModeHeading">📝 కొత్త FFB బరువు ఎంట్రీ (New Weighment Slip)</div>
         <input type="hidden" id="editingSlipId" value="" />
-
 
         <div class="field-group">
           <label for="slipDate">Date (తేదీ)</label>
@@ -259,11 +240,6 @@
           </div>
         </div>
 
-        <div class="field-group">
-          <label for="farmerPhoneOverride">📞 రైతు ఫోన్ నంబర్ (SMS కోసం)</label>
-          <input type="tel" id="farmerPhoneOverride" placeholder="ఫోన్ నంబర్ ఎంటర్ చేయండి" />
-        </div>
-
         <div class="net-box">
           <span>Net Weight (నికర బరువు)</span>
           <span id="netWeightDisplay">0 KG (0.000 T)</span>
@@ -283,7 +259,7 @@
   <script>
     const KATA_DB_URL = "https://oilpam-tracker-default-rtdb.firebaseio.com";
     const KATA_SLIPS_NODE = "kata_slips_v2";
-    const AUTO_SMS_GATEWAY_URL = "";
+    const KATA_LEGACY_SLIPS_NODE = "kata_slips";
     const KATA_FARMERS_CACHE_KEY = "kata_synced_farmers_v6";
     const WB_CREDS_STORAGE_KEY = "nbl_20_weighbridge_creds_v1";
     const WB_ACTIVE_SESSION_KEY = "nbl_active_wb_session_v2";
@@ -323,7 +299,6 @@
     let weighbridgeCreds = loadWbCredentials();
     let activeWbUser = JSON.parse(localStorage.getItem(WB_ACTIVE_SESSION_KEY) || "null");
     const masterFarmersMap = new Map();
-    const faOptionsMap = new Map([["vashu", "Vashu"]]);
     let kataSlipsCache = [];
 
     function loadWbCredentials() {
@@ -387,30 +362,6 @@
         `Login ID: ${activeWbUser.loginId} • CC: ${activeWbUser.ccName} • Code: ${activeWbUser.code} • SAP: ${activeWbUser.sapCode}`;
     }
 
-    function addFaName(val) {
-      const name = String(val || "").trim();
-      if (!name || name.length < 2) return;
-      if (/^\d+$/.test(name) && name.length >= 10) return;
-      const key = name.toLowerCase();
-      if (!faOptionsMap.has(key)) faOptionsMap.set(key, name);
-    }
-
-    function refreshFaDropdown() {
-      const sel = document.getElementById("kataFaSelect");
-      if (!sel) return;
-      const prev = sel.value || "Vashu";
-      if (!faOptionsMap.has("vashu")) faOptionsMap.set("vashu", "Vashu");
-      const list = Array.from(faOptionsMap.values()).sort((a, b) => a.localeCompare(b));
-      sel.innerHTML = list
-        .map(fa => `<option value="${fa}">${fa}</option>`)
-        .join("");
-      if (Array.from(sel.options).some(o => o.value === prev)) {
-        sel.value = prev;
-      } else {
-        sel.value = "Vashu";
-      }
-    }
-
     function onQuickWbSelect() {
       const idx = Number(document.getElementById("wbQuickSelect")?.value || 0);
       const item = weighbridgeCreds.find(w => w.index === idx);
@@ -450,7 +401,6 @@
       document.getElementById("kataPortalView").style.display = "block";
       updateActiveWbHeaderText();
       populateHeaderWbSwitchDropdown();
-      refreshFaDropdown();
 
       const dateInp = document.getElementById("slipDate");
       if (dateInp && !dateInp.value) dateInp.value = getTodayIsoDate();
@@ -528,16 +478,6 @@
       return "";
     }
 
-    function extractFarmerPhone(obj) {
-      if (!obj || typeof obj !== "object") return "";
-      const list = [obj.phone, obj.mobile, obj.phoneNumber, obj.mobileNumber, obj.contact, obj.contactNo, obj.tel];
-      for (const v of list) {
-        const p = String(v || "").replace(/[^\d+]/g, "").trim();
-        if (p.length >= 10) return p;
-      }
-      return "";
-    }
-
     function toArraySafe(val) {
       if (Array.isArray(val)) return val;
       if (val && typeof val === "object") return Object.values(val);
@@ -581,21 +521,9 @@
         box.innerHTML = `<strong>Supplier ID & రైతు వివరాలు:</strong> రైతును ఎంచుకోండి`;
         return;
       }
-      const phoneInp = document.getElementById("farmerPhoneOverride");
-      if (phoneInp && f.phone && !phoneInp.value) phoneInp.value = f.phone;
-
-      const faSel = document.getElementById("kataFaSelect");
-      if (faSel) {
-        if (f.faName && Array.from(faSel.options).some(o => o.value === f.faName)) {
-          faSel.value = f.faName;
-        } else {
-          faSel.value = "Vashu";
-        }
-      }
-
       box.innerHTML = `
         <div><strong>Supplier ID:</strong> <span style="color:#0f766e;font-weight:800;">${f.supplierId || "-"}</span> | <strong>రైతు:</strong> ${f.name}</div>
-        <div style="margin-top:3px;color:#475569;"><strong>క్లస్టర్:</strong> ${f.cluster || "-"} • <strong>FA:</strong> ${faSel?.value || "Vashu"}${f.phone ? ` • <strong>ఫోన్:</strong> ${f.phone}` : ""}</div>
+        <div style="margin-top:3px;color:#475569;"><strong>క్లస్టర్:</strong> ${f.cluster || "-"}</div>
       `;
     }
 
@@ -607,7 +535,7 @@
 
       const allFarmers = Array.from(masterFarmersMap.values()).filter(f => {
         if (!q) return true;
-        return `${f.supplierId || ""} ${f.name || ""} ${f.cluster || ""} ${f.faName || ""} ${f.phone || ""}`.toLowerCase().includes(q);
+        return `${f.supplierId || ""} ${f.name || ""} ${f.cluster || ""}`.toLowerCase().includes(q);
       });
 
       const sup1600List = allFarmers
@@ -635,24 +563,17 @@
       updateSupplierInfoBox();
     }
 
-    function addFarmerRecordToMap(f, fallbackCluster = "-", fallbackFa = "") {
+    function addFarmerRecordToMap(f, fallbackCluster = "-") {
       if (!f || typeof f !== "object") return;
       const name = String(f.name || f.farmerName || f.fullName || "").trim();
       const supId = extractSupplierId(f);
-      const phone = extractFarmerPhone(f);
-      const faName = String(f.faName || f.fieldAssistant || f.fa || fallbackFa || "").trim();
-      if (faName) addFaName(faName);
       if (!name && !supId) return;
 
       const cluster = String(f.cluster || fallbackCluster || "-").trim();
       const dedupeKey = supId ? `SUP_${supId}` : `NAME_${cluster}_${name}`;
 
       if (!masterFarmersMap.has(dedupeKey)) {
-        masterFarmersMap.set(dedupeKey, { key: dedupeKey, id: String(f.id || dedupeKey), supplierId: supId, name: name || "Farmer", cluster, faName, phone });
-      } else {
-        const existing = masterFarmersMap.get(dedupeKey);
-        if (phone && !existing.phone) existing.phone = phone;
-        if (faName && !existing.faName) existing.faName = faName;
+        masterFarmersMap.set(dedupeKey, { key: dedupeKey, id: String(f.id || dedupeKey), supplierId: supId, name: name || "Farmer", cluster });
       }
     }
 
@@ -662,12 +583,8 @@
         if (Array.isArray(cached) && cached.length) {
           masterFarmersMap.clear();
           cached.forEach(item => {
-            if (item && item.key) {
-              masterFarmersMap.set(item.key, item);
-              if (item.faName) addFaName(item.faName);
-            }
+            if (item && item.key) masterFarmersMap.set(item.key, item);
           });
-          refreshFaDropdown();
           filterFarmerDropdown();
         }
       } catch (e) {}
@@ -684,8 +601,6 @@
           fetch(`${KATA_DB_URL}/farmers.json?t=${Date.now()}`).catch(() => null)
         ]);
         masterFarmersMap.clear();
-        faOptionsMap.clear();
-        faOptionsMap.set("vashu", "Vashu");
 
         if (clustersRes && clustersRes.ok) {
           const cData = await clustersRes.json();
@@ -693,12 +608,10 @@
             Object.entries(cData).forEach(([clusterKey, bundle]) => {
               if (!bundle || typeof bundle !== "object") return;
               const cName = String(bundle.cluster || clusterKey || "-").trim();
-              const cFa = String(bundle.faName || bundle.fieldAssistant || "").trim();
-              if (cFa) addFaName(cFa);
               if (bundle.farmers) {
-                toArraySafe(bundle.farmers).forEach(f => addFarmerRecordToMap(f, cName, cFa));
+                toArraySafe(bundle.farmers).forEach(f => addFarmerRecordToMap(f, cName));
               } else if (bundle.name || bundle.farmerName || extractSupplierId(bundle)) {
-                addFarmerRecordToMap(bundle, cName, cFa);
+                addFarmerRecordToMap(bundle, cName);
               }
             });
           }
@@ -706,19 +619,15 @@
 
         if (farmersRes && farmersRes.ok) {
           const fData = await farmersRes.json();
-          toArraySafe(fData).forEach(f => addFarmerRecordToMap(f, f?.cluster || "-", f?.faName || ""));
+          toArraySafe(fData).forEach(f => addFarmerRecordToMap(f, f?.cluster || "-"));
         }
 
         if (masterFarmersMap.size === 0 && prevRef.size > 0) {
-          prevRef.forEach((v, k) => {
-            masterFarmersMap.set(k, v);
-            if (v.faName) addFaName(v.faName);
-          });
+          prevRef.forEach((v, k) => masterFarmersMap.set(k, v));
         } else if (masterFarmersMap.size > 0) {
           localStorage.setItem(KATA_FARMERS_CACHE_KEY, JSON.stringify(Array.from(masterFarmersMap.values())));
         }
 
-        refreshFaDropdown();
         filterFarmerDropdown();
         if (showToast) alert(`సింక్ పూర్తయింది! మొత్తం ${masterFarmersMap.size} మంది రైతులు లోడ్ అయ్యారు.`);
       } catch (err) {
@@ -726,70 +635,6 @@
         if (showToast) alert("సింక్ విఫలమైంది!");
       } finally {
         if (syncBtn) syncBtn.textContent = "🔄 Sync Farmers";
-      }
-    }
-
-    function buildFarmerMessageText(slip) {
-      return [
-        `NBL Kata (${slip.ccName || ""} • ${slip.sapCode || ""}) - FFB బరువు:`,
-        `రైతు: ${slip.farmerName || "Farmer"} (ID: ${slip.supplierId || "-"})`,
-        slip.faName ? `FA: ${slip.faName}` : "",
-        `Net: ${slip.netKg} KG (${Number(slip.tons || 0).toFixed(3)} T)`,
-        `Unripe:${slip.unripeBunches || 0}, UnderRipe:${slip.underRipeBunches || 0}, Waste:${slip.wasteBunches || 0}, LongSticks:${slip.longSticks || 0}`
-      ].filter(Boolean).join("\n");
-    }
-
-    function openFarmerMessageBox(slip) {
-      const box = document.getElementById("farmerMsgDispatchBox");
-      const ta = document.getElementById("farmerMsgPreviewText");
-      const smsBtn = document.getElementById("sendSmsLinkBtn");
-      const waBtn = document.getElementById("sendWaLinkBtn");
-      if (!box || !ta || !smsBtn || !waBtn) return;
-
-      const msg = buildFarmerMessageText(slip);
-      ta.value = msg;
-      const rawPhone = String(slip.farmerPhone || "").replace(/\D/g, "");
-      const phone10 = rawPhone.length > 10 ? rawPhone.slice(-10) : rawPhone;
-      const waPhone = phone10.length === 10 ? `91${phone10}` : rawPhone;
-      const encodedMsg = encodeURIComponent(msg);
-
-      smsBtn.href = phone10 ? `sms:${phone10}?body=${encodedMsg}` : `sms:?body=${encodedMsg}`;
-      waBtn.href = waPhone ? `https://wa.me/${waPhone}?text=${encodedMsg}` : `https://wa.me/?text=${encodedMsg}`;
-      box.style.display = "block";
-    }
-
-    function copyFarmerMsgText() {
-      const ta = document.getElementById("farmerMsgPreviewText");
-      if (!ta) return;
-      ta.select();
-      document.execCommand("copy");
-      alert("మెసేజ్ కాపీ అయింది!");
-    }
-
-    async function triggerImmediateSmsOnSave(slip) {
-      const msgText = buildFarmerMessageText(slip);
-      const rawPhone = String(slip.farmerPhone || "").replace(/\D/g, "");
-      const phone10 = rawPhone.length > 10 ? rawPhone.slice(-10) : rawPhone;
-      openFarmerMessageBox(slip);
-
-      if (AUTO_SMS_GATEWAY_URL && phone10.length >= 10) {
-        try {
-          await fetch(AUTO_SMS_GATEWAY_URL, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ phone: phone10, message: msgText, slip })
-          });
-          return;
-        } catch (e) {}
-      }
-
-      if (phone10.length >= 10) {
-        const a = document.createElement("a");
-        a.href = `sms:${phone10}?body=${encodeURIComponent(msgText)}`;
-        a.style.display = "none";
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
       }
     }
 
@@ -829,7 +674,6 @@
                 <strong>Supplier ID: ${sup}</strong> — ${s.farmerName || "Farmer"}<br>
                 <span style="color:#64748b;font-size:12px;">
                   ${normalizeDateStr(s.date)} • ${s.ccName || ""} (${s.sapCode || ""})
-                  ${s.faName ? " • FA: " + s.faName : ""}
                   ${s.slipNo ? " • " + s.slipNo : ""} • Net: ${s.netKg ?? 0} KG
                 </span><br>
                 <span style="color:#b45309;font-size:11.5px;font-weight:600;">
@@ -861,12 +705,6 @@
           populateHeaderWbSwitchDropdown();
         }
       }
-      if (s.faName) {
-        addFaName(s.faName);
-        refreshFaDropdown();
-        const faSel = document.getElementById("kataFaSelect");
-        if (faSel) faSel.value = s.faName;
-      }
 
       document.getElementById("slipDate").value = normalizeDateStr(s.date) || getTodayIsoDate();
       document.getElementById("slipNo").value = s.slipNo || "";
@@ -876,7 +714,6 @@
       document.getElementById("underRipeBunches").value = s.underRipeBunches ?? 0;
       document.getElementById("wasteBunches").value = s.wasteBunches ?? 0;
       document.getElementById("longSticks").value = s.longSticks ?? 0;
-      document.getElementById("farmerPhoneOverride").value = s.farmerPhone || "";
 
       const sup = extractSupplierId(s);
       document.getElementById("farmerSearchInput").value = "";
@@ -906,9 +743,6 @@
       document.getElementById("underRipeBunches").value = "0";
       document.getElementById("wasteBunches").value = "0";
       document.getElementById("longSticks").value = "0";
-      document.getElementById("farmerPhoneOverride").value = "";
-      const faSel = document.getElementById("kataFaSelect");
-      if (faSel) faSel.value = "Vashu";
       calculateNetWeight();
 
       document.getElementById("formModeHeading").textContent = "📝 కొత్త FFB బరువు ఎంట్రీ (New Weighment Slip)";
@@ -921,7 +755,11 @@
     async function deleteKataSlip(slipId) {
       if (!confirm("ఈ కాటా ఎంట్రీని తొలగించాలా?")) return;
       try {
-        await fetch(`${KATA_DB_URL}/${KATA_SLIPS_NODE}/${encodeURIComponent(slipId)}.json`, { method: "DELETE" });
+        const encodedId = encodeURIComponent(slipId);
+        await Promise.all([
+          fetch(`${KATA_DB_URL}/${KATA_SLIPS_NODE}/${encodedId}.json`, { method: "DELETE" }),
+          fetch(`${KATA_DB_URL}/${KATA_LEGACY_SLIPS_NODE}/${encodedId}.json`, { method: "DELETE" })
+        ]);
         kataSlipsCache = kataSlipsCache.filter(s => s.id !== slipId);
         if (document.getElementById("editingSlipId").value === slipId) cancelEditSlip();
         renderKataStatsAndList();
@@ -936,9 +774,6 @@
         if (res.ok) {
           const obj = await res.json();
           const allArr = toArraySafe(obj);
-          allArr.forEach(item => { if (item?.faName) addFaName(item.faName); });
-          refreshFaDropdown();
-
           const currentWbId = String(activeWbUser?.loginId || "").trim().toLowerCase();
           const currentCc = String(activeWbUser?.ccName || "").trim().toLowerCase();
 
@@ -971,8 +806,6 @@
       }
 
       const activeWbObj = activeWbUser || weighbridgeCreds[0] || {};
-      const chosenFaName = (document.getElementById("kataFaSelect")?.value || "Vashu").trim();
-
       const dateVal = normalizeDateStr(document.getElementById("slipDate")?.value || getTodayIsoDate());
       const slipNo = (document.getElementById("slipNo")?.value || "").trim();
       const grossKg = parseFloat(document.getElementById("grossWeight")?.value) || 0;
@@ -981,7 +814,6 @@
       const underRipeBunches = parseFloat(document.getElementById("underRipeBunches")?.value) || 0;
       const wasteBunches = parseFloat(document.getElementById("wasteBunches")?.value) || 0;
       const longSticks = parseFloat(document.getElementById("longSticks")?.value) || 0;
-      const farmerPhone = (document.getElementById("farmerPhoneOverride")?.value || f.phone || "").trim();
       const { netKg, netTons } = calculateNetWeight();
 
       if (netTons <= 0) {
@@ -1001,9 +833,7 @@
         supplierId: supId,
         farmerId: f.id || "",
         farmerName: f.name || "",
-        farmerPhone,
         cluster: f.cluster || "",
-        faName: chosenFaName,
         grossKg,
         tareKg,
         netKg,
@@ -1025,16 +855,24 @@
       subBtn.textContent = "⏳ Saving...";
 
       try {
-        const putRes = await fetch(`${KATA_DB_URL}/${KATA_SLIPS_NODE}/${encodeURIComponent(slipId)}.json`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(slipRecord)
-        });
-        if (!putRes.ok) throw new Error(`HTTP ${putRes.status}`);
+        const encodedId = encodeURIComponent(slipId);
+        const [putV2, putLegacy] = await Promise.all([
+          fetch(`${KATA_DB_URL}/${KATA_SLIPS_NODE}/${encodedId}.json`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(slipRecord)
+          }),
+          fetch(`${KATA_DB_URL}/${KATA_LEGACY_SLIPS_NODE}/${encodedId}.json`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(slipRecord)
+          })
+        ]);
+        if (!putV2.ok && !putLegacy.ok) throw new Error("Firebase write failed");
 
         await loadKataSlipsFromFirebase();
         cancelEditSlip();
-        await triggerImmediateSmsOnSave(slipRecord);
+        alert("ఎంట్రీ విజయవంతంగా సేవ్ అయ్యింది!");
       } catch (err) {
         alert("సేవ్ చేయడంలో సమస్య వచ్చింది.");
       } finally {
@@ -1050,7 +888,7 @@
         return;
       }
       const headers = [
-        "Date", "SlipNo", "SupplierId", "FarmerName", "FA_Name", "FarmerPhone", "Cluster",
+        "Date", "SlipNo", "SupplierId", "FarmerName", "Cluster",
         "GrossKG", "TareKG", "NetKG", "Tons",
         "UnripeBunches", "UnderRipeBunches", "WasteBunches", "LongSticks",
         "LoginID", "CC_Name", "Code", "SAP_Code"
@@ -1058,8 +896,7 @@
       const rows = kataSlipsCache.map(s => [
         normalizeDateStr(s.date), s.slipNo || "", extractSupplierId(s),
         `"${String(s.farmerName || "").replace(/"/g, '""')}"`,
-        `"${String(s.faName || "").replace(/"/g, '""')}"`,
-        s.farmerPhone || "", s.cluster || "",
+        s.cluster || "",
         s.grossKg ?? "", s.tareKg ?? "", s.netKg ?? "", s.tons ?? 0,
         s.unripeBunches ?? 0, s.underRipeBunches ?? 0, s.wasteBunches ?? 0, s.longSticks ?? 0,
         s.wbLoginId || "", s.ccName || "", s.code || "", s.sapCode || ""
@@ -1077,7 +914,6 @@
     window.addEventListener("DOMContentLoaded", () => {
       populateLoginDropdown();
       populateHeaderWbSwitchDropdown();
-      refreshFaDropdown();
       syncWbCredentialsFromFirebase();
       if (activeWbUser) showPortalView();
     });
