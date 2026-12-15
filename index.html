@@ -32,7 +32,7 @@
       font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
       text-decoration: none;
     }
-    .btn-sync { background: #475569; color: #fff; }
+    .btn-sync { background: #0284c7; color: #fff; }
     .btn-excel { background: #15803d; color: #fff; }
     .btn-manage { background: #d97706; color: #fff; }
     .btn-logout { background: #dc2626; color: #fff; }
@@ -73,6 +73,11 @@
       background: #ecfdf5; border: 1px solid #6ee7b7; border-radius: 8px; padding: 10px 12px;
       margin: 10px 0 12px; display: flex; justify-content: space-between; align-items: center;
       font-size: 14px; font-weight: 700; color: #065f46;
+    }
+    #syncStatusBox {
+      background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px;
+      padding: 8px 12px; margin-bottom: 10px; font-size: 12px; color: #78350f;
+      word-break: break-word;
     }
     #kataSupplierInfoBox {
       background: #f8fafc; border: 1px solid #cbd5e1; border-left: 4px solid #0f766e;
@@ -144,8 +149,8 @@
         </div>
 
         <div class="top-actions">
-          <button type="button" class="btn btn-sync" onclick="syncFarmersFromFirebase(true)">🔄 Sync Farmers</button>
-          <button type="button" class="btn btn-excel" onclick="exportKataSlipsCsv()">📥 Export Excel</button>
+          <button type="button" id="syncFarmersBtn" class="btn btn-sync" onclick="syncFarmersFromFirebase(true)">⚡ Sync Suppliers</button>
+          <button type="button" class="btn btn-excel" onclick="exportKataSlipsCsv()">📥 Export CSV</button>
           <button type="button" class="btn btn-manage" onclick="toggleManageLoginsPanel()">🔑 Manage 20 Logins</button>
           <button type="button" class="btn btn-logout" onclick="logoutWeighbridge()">🚪 Logout</button>
         </div>
@@ -170,11 +175,11 @@
           <div class="stat-val teal" id="todayNetTonsVal">0.00 T</div>
         </div>
         <div class="stat-card">
-          <div class="stat-label">Total Slips</div>
+          <div class="stat-label">Today Active Slips</div>
           <div class="stat-val" id="totalSlipsCount">0</div>
         </div>
         <div class="stat-card">
-          <div class="stat-label">Total Net Tons</div>
+          <div class="stat-label">Today Active Tons</div>
           <div class="stat-val teal" id="totalNetTonsVal">0.00 T</div>
         </div>
       </div>
@@ -194,17 +199,21 @@
         </div>
 
         <div class="field-group">
-          <label for="farmerSearchInput">🔍 Supplier ID / రైతు పేరు వెతకండి</label>
-          <input type="text" id="farmerSearchInput" placeholder="Supplier ID (1600...) లేదా రైతు పేరు టైప్ చేయండి..." oninput="filterFarmerDropdown()" />
+          <label for="farmerSearchInput">🔍 Supplier ID (1600...) / Supplier Name వెతకండి</label>
+          <input type="text" id="farmerSearchInput" placeholder="1600... Supplier ID లేదా Supplier Name టైప్ చేయండి..." oninput="filterFarmerDropdown()" />
         </div>
 
         <div class="field-group">
-          <label for="farmerSelect">👨‍🌾 Farmer / Supplier ID ఎంచుకోండి</label>
+          <label for="farmerSelect">👨‍🌾 Supplier ID (1600...) & Supplier Name ఎంచుకోండి</label>
           <select id="farmerSelect" onchange="updateSupplierInfoBox()"></select>
         </div>
 
+        <div id="syncStatusBox">
+          <strong>Sync Status:</strong> ఇంకా Sync జరగలేదు. పైన <strong>⚡ Sync Suppliers</strong> నొక్కండి.
+        </div>
+
         <div id="kataSupplierInfoBox">
-          <strong>Supplier ID & రైతు వివరాలు:</strong> రైతును ఎంచుకోండి లేదా Supplier ID చెక్ చేయండి.
+          <strong>Supplier ID & Supplier Name:</strong> 1600... Supplier ID ఉన్న Supplier ను ఎంచుకోండి.
         </div>
 
         <div class="two-col">
@@ -250,7 +259,7 @@
       </form>
 
       <div class="form-card">
-        <div class="form-title">📋 ఈ వేబ్రిడ్జ్ ఎంట్రీలు (తప్పుగా ఉంటే Edit నొక్కండి)</div>
+        <div class="form-title">📋 ఈరోజు వేబ్రిడ్జ్ ఎంట్రీలు (తప్పుగా ఉంటే Edit నొక్కండి)</div>
         <div id="recentKataSlipsList">లోడ్ అవుతోంది...</div>
       </div>
     </div>
@@ -260,9 +269,42 @@
     const KATA_DB_URL = "https://oilpam-tracker-default-rtdb.firebaseio.com";
     const KATA_SLIPS_NODE = "kata_slips_v2";
     const KATA_LEGACY_SLIPS_NODE = "kata_slips";
-    const KATA_FARMERS_CACHE_KEY = "kata_synced_farmers_v6";
+    const KATA_TODAY_REC_NODE = "today_received";
+    const KATA_FARMERS_CACHE_KEY = "kata_synced_suppliers_1600_v1";
     const WB_CREDS_STORAGE_KEY = "nbl_20_weighbridge_creds_v1";
     const WB_ACTIVE_SESSION_KEY = "nbl_active_wb_session_v2";
+
+    let isSyncingSuppliers = false;
+    let isSavingSlip = false;
+
+    async function fetchWithTimeout(url, options = {}, timeoutMs = 8500, retries = 1) {
+      for (let attempt = 0; attempt <= retries; attempt++) {
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+        try {
+          const res = await fetch(url, ctrl ? Object.assign({}, options, { signal: ctrl.signal }) : options);
+          if (timer) clearTimeout(timer);
+          if (!res.ok && attempt < retries) {
+            await new Promise(r => setTimeout(r, 600));
+            continue;
+          }
+          return res;
+        } catch (err) {
+          if (timer) clearTimeout(timer);
+          if (attempt >= retries) throw err;
+          await new Promise(r => setTimeout(r, 700));
+        }
+      }
+    }
+
+    function escapeHtml(val) {
+      return String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
 
     const RAW_WEIGHBRIDGE_LIST = [
       { ccName: "Annadevarapeta", code: "ADP", sapCode: "C117" },
@@ -311,8 +353,8 @@
 
     async function syncWbCredentialsFromFirebase() {
       try {
-        const res = await fetch(`${KATA_DB_URL}/weighbridge_logins_v2.json?t=${Date.now()}`);
-        if (res.ok) {
+        const res = await fetchWithTimeout(`${KATA_DB_URL}/weighbridge_logins_v2.json?t=${Date.now()}`, {}, 6500, 0);
+        if (res && res.ok) {
           const data = await res.json();
           if (Array.isArray(data) && data.length === 20) {
             weighbridgeCreds = data;
@@ -330,7 +372,7 @@
       sel.innerHTML =
         `<option value="">-- Weighbridge Enchukondi (20) --</option>` +
         weighbridgeCreds
-          .map(w => `<option value="${w.index}">${w.index}. ${w.ccName} (${w.code} • ${w.sapCode}) — ID: ${w.loginId}</option>`)
+          .map(w => `<option value="${w.index}">${w.index}. ${escapeHtml(w.ccName)} (${escapeHtml(w.code)} • ${escapeHtml(w.sapCode)}) — ID: ${escapeHtml(w.loginId)}</option>`)
           .join("");
     }
 
@@ -338,7 +380,7 @@
       const sel = document.getElementById("headerWbSwitchSelect");
       if (!sel) return;
       sel.innerHTML = weighbridgeCreds
-        .map(w => `<option value="${w.loginId}">${w.ccName} (${w.code} • ${w.sapCode})</option>`)
+        .map(w => `<option value="${escapeHtml(w.loginId)}">${escapeHtml(w.ccName)} (${escapeHtml(w.code)} • ${escapeHtml(w.sapCode)})</option>`)
         .join("");
       if (activeWbUser?.loginId) {
         sel.value = activeWbUser.loginId;
@@ -425,10 +467,10 @@
         .map(w => `
           <div class="wb-cred-row">
             <strong>#${w.index}</strong>
-            <input type="text" id="wb_id_${w.index}" value="${w.loginId}" placeholder="Login ID" />
-            <input type="text" id="wb_pw_${w.index}" value="${w.password}" placeholder="Password" />
-            <input type="text" id="wb_cc_${w.index}" value="${w.ccName}" placeholder="CC Name" />
-            <input type="text" id="wb_sap_${w.index}" value="${w.sapCode}" placeholder="SAP" />
+            <input type="text" id="wb_id_${w.index}" value="${escapeHtml(w.loginId)}" placeholder="Login ID" />
+            <input type="text" id="wb_pw_${w.index}" value="${escapeHtml(w.password)}" placeholder="Password" />
+            <input type="text" id="wb_cc_${w.index}" value="${escapeHtml(w.ccName)}" placeholder="CC Name" />
+            <input type="text" id="wb_sap_${w.index}" value="${escapeHtml(w.sapCode)}" placeholder="SAP" />
           </div>
         `)
         .join("");
@@ -457,30 +499,73 @@
       }
 
       try {
-        await fetch(`${KATA_DB_URL}/weighbridge_logins_v2.json`, {
+        await fetchWithTimeout(`${KATA_DB_URL}/weighbridge_logins_v2.json`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(weighbridgeCreds)
-        });
+        }, 8000, 1);
       } catch (e) {}
 
       alert("20 Weighbridge Login IDs & Passwords update ayyayi!");
       toggleManageLoginsPanel();
     }
 
-    function extractSupplierId(obj) {
+    function cleanVal(val) {
+      if (val === null || val === undefined || typeof val === "object") return "";
+      const s = String(val).trim().replace(/\.0+$/, "");
+      if (!s || ["n/a", "na", "null", "undefined", "-"].includes(s.toLowerCase())) return "";
+      return s;
+    }
+
+    // Strict 1600... Supplier ID extractor (ignores 1300... and ignores Land IDs)
+    function extract1600SupplierId(obj) {
+      const is1600 = (v) => {
+        const c = cleanVal(v);
+        return /^1600\d+$/.test(c) ? c : "";
+      };
       if (!obj || typeof obj !== "object") return "";
-      const list = [obj.supplierId, obj.suppId, obj.supplier_id, obj.sapId, obj.sap, obj.owner, obj.ownerId];
-      for (const v of list) {
-        const s = String(v || "").trim();
-        if (s) return s;
+
+      const directKeys = [
+        "supplierId", "suppId", "supplier_id",
+        "supp_id", "supplierCode", "suppCode"
+      ];
+      for (const k of directKeys) {
+        const m = is1600(obj[k]);
+        if (m) return m;
+      }
+      for (const [k, v] of Object.entries(obj)) {
+        if (/land/i.test(k)) continue;
+        const m = is1600(v);
+        if (m) return m;
+      }
+      return "";
+    }
+
+    function extractSupplierName(obj) {
+      if (!obj || typeof obj !== "object") return "";
+      const keys = [
+        "supplierName", "supplier_name", "suppName", "supp_name",
+        "supplier", "name", "farmerName", "farmer_name", "fullName"
+      ];
+      for (const k of keys) {
+        if (typeof obj[k] === "string") {
+          const s = cleanVal(obj[k]);
+          if (s) return s;
+        } else if (obj[k] && typeof obj[k] === "object") {
+          const s = cleanVal(obj[k].name || obj[k].supplierName || obj[k].farmerName);
+          if (s) return s;
+        }
       }
       return "";
     }
 
     function toArraySafe(val) {
-      if (Array.isArray(val)) return val;
-      if (val && typeof val === "object") return Object.values(val);
+      if (Array.isArray(val)) return val.filter(x => x && typeof x === "object");
+      if (val && typeof val === "object") {
+        return Object.entries(val)
+          .map(([k, v]) => (v && typeof v === "object" ? Object.assign({ _key: k }, v) : null))
+          .filter(Boolean);
+      }
       return [];
     }
 
@@ -518,12 +603,12 @@
       const key = document.getElementById("farmerSelect")?.value || "";
       const f = masterFarmersMap.get(key);
       if (!f) {
-        box.innerHTML = `<strong>Supplier ID & రైతు వివరాలు:</strong> రైతును ఎంచుకోండి`;
+        box.innerHTML = `<strong>Supplier ID & Supplier Name:</strong> 1600... Supplier ID ఉన్న Supplier ను ఎంచుకోండి.`;
         return;
       }
       box.innerHTML = `
-        <div><strong>Supplier ID:</strong> <span style="color:#0f766e;font-weight:800;">${f.supplierId || "-"}</span> | <strong>రైతు:</strong> ${f.name}</div>
-        <div style="margin-top:3px;color:#475569;"><strong>క్లస్టర్:</strong> ${f.cluster || "-"}</div>
+        <div><strong>Supplier ID:</strong> <span style="color:#0f766e;font-weight:800;">${escapeHtml(f.supplierId)}</span> | <strong>Supplier Name:</strong> ${escapeHtml(f.supplierName || f.name || "-")}</div>
+        <div style="margin-top:3px;color:#475569;"><strong>క్లస్టర్:</strong> ${escapeHtml(f.cluster || "-")}</div>
       `;
     }
 
@@ -531,50 +616,22 @@
       const sel = document.getElementById("farmerSelect");
       if (!sel) return;
       const q = (document.getElementById("farmerSearchInput")?.value || "").trim().toLowerCase();
-      const curVal = sel.value;
 
-      const allFarmers = Array.from(masterFarmersMap.values()).filter(f => {
-        if (!q) return true;
-        return `${f.supplierId || ""} ${f.name || ""} ${f.cluster || ""}`.toLowerCase().includes(q);
-      });
-
-      const sup1600List = allFarmers
-        .filter(f => String(f.supplierId || "").trim().startsWith("1600"))
+      const list1600 = Array.from(masterFarmersMap.values())
+        .filter(f => Boolean(String(f.supplierId || "").trim()))
+        .filter(f => {
+          if (!q) return true;
+          return `${f.supplierId} ${f.supplierName || ""} ${f.name || ""} ${f.cluster || ""}`.toLowerCase().includes(q);
+        })
         .sort((a, b) => String(a.supplierId).localeCompare(String(b.supplierId)));
 
-      const otherList = allFarmers
-        .filter(f => !String(f.supplierId || "").trim().startsWith("1600"))
-        .sort((a, b) => String(a.supplierId || "").localeCompare(String(b.supplierId)));
-
-      const priorityHtml = sup1600List
-        .map(f => `<option value="${f.key}">${f.supplierId} — ${f.name} (${f.cluster || "-"})</option>`)
-        .join("");
-
-      const otherHtml = otherList
-        .map(f => `<option value="${f.key}">${f.supplierId ? f.supplierId + " — " : ""}${f.name} (${f.cluster || "-"})</option>`)
-        .join("");
-
       sel.innerHTML =
-        `<option value="">-- 1600 Supplier ID ఉన్నాయి (${sup1600List.length}) • మొత్తం (${allFarmers.length}) --</option>` +
-        (sup1600List.length ? `<optgroup label="1600 Supplier ID ఉన్నాయి (${sup1600List.length})">${priorityHtml}</optgroup>` : "") +
-        `<optgroup label="మిగతా రైతులు (${otherList.length})">${otherHtml}</optgroup>`;
+        `<option value="">-- Supplier ID (1600...) ఎంచుకోండి (${list1600.length}) --</option>` +
+        list1600
+          .map(f => `<option value="${escapeHtml(f.key)}">${escapeHtml(f.supplierId)} — ${escapeHtml(f.supplierName || f.name)} (${escapeHtml(f.cluster || "-")})</option>`)
+          .join("");
 
-      if (Array.from(sel.options).some(o => o.value === curVal)) sel.value = curVal;
       updateSupplierInfoBox();
-    }
-
-    function addFarmerRecordToMap(f, fallbackCluster = "-") {
-      if (!f || typeof f !== "object") return;
-      const name = String(f.name || f.farmerName || f.fullName || "").trim();
-      const supId = extractSupplierId(f);
-      if (!name && !supId) return;
-
-      const cluster = String(f.cluster || fallbackCluster || "-").trim();
-      const dedupeKey = supId ? `SUP_${supId}` : `NAME_${cluster}_${name}`;
-
-      if (!masterFarmersMap.has(dedupeKey)) {
-        masterFarmersMap.set(dedupeKey, { key: dedupeKey, id: String(f.id || dedupeKey), supplierId: supId, name: name || "Farmer", cluster });
-      }
     }
 
     function loadCachedFarmersIfAny() {
@@ -583,107 +640,169 @@
         if (Array.isArray(cached) && cached.length) {
           masterFarmersMap.clear();
           cached.forEach(item => {
-            if (item && item.key) masterFarmersMap.set(item.key, item);
+            if (item && item.key && /^1600\d+$/.test(String(item.supplierId || ""))) {
+              masterFarmersMap.set(item.key, item);
+            }
           });
           filterFarmerDropdown();
+          setSyncStatus(`<strong>Sync Status:</strong> Cached 1600... Suppliers: <strong>${masterFarmersMap.size}</strong>`);
         }
       } catch (e) {}
     }
 
+    async function fetchJsonFast(url, timeoutMs = 8000, retries = 1) {
+      try {
+        const res = await fetchWithTimeout(url, {}, timeoutMs, retries);
+        if (!res || !res.ok) return { ok: false, status: res ? res.status : 0, data: null };
+        const data = await res.json();
+        return { ok: true, status: res.status, data };
+      } catch (e) {
+        return { ok: false, status: 0, data: null };
+      }
+    }
+
+    function setSyncStatus(msg, isError = false) {
+      const box = document.getElementById("syncStatusBox");
+      if (!box) return;
+      box.style.background = isError ? "#fef2f2" : "#fffbeb";
+      box.style.borderColor = isError ? "#fca5a5" : "#fcd34d";
+      box.style.color = isError ? "#991b1b" : "#78350f";
+      box.innerHTML = msg;
+    }
+
     async function syncFarmersFromFirebase(showToast = false) {
-      const syncBtn = document.querySelector(".btn-sync");
-      if (syncBtn) syncBtn.textContent = "⏳ Syncing...";
+      if (isSyncingSuppliers) return;
+      isSyncingSuppliers = true;
+      const syncBtn = document.getElementById("syncFarmersBtn");
+      if (syncBtn) { syncBtn.disabled = true; syncBtn.textContent = "⏳ Syncing..."; }
       const prevRef = new Map(masterFarmersMap);
 
       try {
-        const [clustersRes, farmersRes] = await Promise.all([
-          fetch(`${KATA_DB_URL}/clusters.json?t=${Date.now()}`).catch(() => null),
-          fetch(`${KATA_DB_URL}/farmers.json?t=${Date.now()}`).catch(() => null)
+        const [rFarmers, rSuppliers, rClusters, rClusterData] = await Promise.all([
+          fetchJsonFast(`${KATA_DB_URL}/farmers.json`, 8000, 1),
+          fetchJsonFast(`${KATA_DB_URL}/suppliers.json`, 8000, 1),
+          fetchJsonFast(`${KATA_DB_URL}/clusters.json`, 8000, 1),
+          fetchJsonFast(`${KATA_DB_URL}/cluster_data.json`, 8000, 1)
         ]);
-        masterFarmersMap.clear();
 
-        if (clustersRes && clustersRes.ok) {
-          const cData = await clustersRes.json();
-          if (cData && typeof cData === "object") {
-            Object.entries(cData).forEach(([clusterKey, bundle]) => {
-              if (!bundle || typeof bundle !== "object") return;
-              const cName = String(bundle.cluster || clusterKey || "-").trim();
-              if (bundle.farmers) {
-                toArraySafe(bundle.farmers).forEach(f => addFarmerRecordToMap(f, cName));
-              } else if (bundle.name || bundle.farmerName || extractSupplierId(bundle)) {
-                addFarmerRecordToMap(bundle, cName);
+        const tempMap = new Map();
+        const ingestIntoTemp = (raw, fallbackCluster = "-") => {
+          if (!raw) return;
+          toArraySafe(raw).forEach(entry => {
+            const cName = cleanVal(entry.cluster) || cleanVal(entry.name) || cleanVal(entry._key) || fallbackCluster;
+            const list = entry.farmers ? toArraySafe(entry.farmers) : (entry.suppliers ? toArraySafe(entry.suppliers) : [entry]);
+            list.forEach(f => {
+              if (!f || typeof f !== "object") return;
+              const sup1600 = extract1600SupplierId(f);
+              if (!sup1600) return;
+              const supName = extractSupplierName(f) || "Supplier";
+              const cluster = cleanVal(f.cluster) || cName || "-";
+              const dedupeKey = `SUP1600_${sup1600}`;
+              if (!tempMap.has(dedupeKey)) {
+                tempMap.set(dedupeKey, {
+                  key: dedupeKey,
+                  id: String(f.id || f._key || dedupeKey),
+                  supplierId: sup1600,
+                  supplierName: supName,
+                  name: supName,
+                  cluster
+                });
               }
             });
+          });
+        };
+
+        ingestIntoTemp(rFarmers.data, "-");
+        ingestIntoTemp(rSuppliers.data, "-");
+        ingestIntoTemp(rClusters.data, "-");
+        ingestIntoTemp(rClusterData.data, "-");
+
+        if (tempMap.size > 0) {
+          masterFarmersMap.clear();
+          tempMap.forEach((v, k) => masterFarmersMap.set(k, v));
+          try {
+            localStorage.setItem(KATA_FARMERS_CACHE_KEY, JSON.stringify(Array.from(masterFarmersMap.values())));
+          } catch (e) {}
+          setSyncStatus(
+            `<strong>Sync Status:</strong> Synced ${new Date().toLocaleTimeString()} • 1600... Suppliers: <strong>${masterFarmersMap.size}</strong>`
+          );
+          filterFarmerDropdown();
+          if (showToast) {
+            alert(`సింక్ పూర్తయింది! ${masterFarmersMap.size} మంది 1600... Suppliers లోడ్ అయ్యారు.`);
+          }
+        } else {
+          if (prevRef.size > 0) {
+            masterFarmersMap.clear();
+            prevRef.forEach((v, k) => masterFarmersMap.set(k, v));
+          }
+          const anyOk = rFarmers.ok || rSuppliers.ok || rClusters.ok || rClusterData.ok;
+          setSyncStatus(
+            anyOk
+              ? `<strong>Sync Status:</strong> 1600... Supplier ID ఉన్న రికార్డులు లేవు (Cache: ${masterFarmersMap.size}).`
+              : `<strong>Sync Status:</strong> Network timeout — పాత Cache (${masterFarmersMap.size}) వాడుతోంది.`,
+            !anyOk
+          );
+          filterFarmerDropdown();
+          if (showToast) {
+            alert(anyOk ? "1600... Supplier ID ఉన్న రికార్డులు కనపడలేదు." : "నెట్‌వర్క్ timeout అయింది. మళ్లీ ప్రయత్నించండి.");
           }
         }
-
-        if (farmersRes && farmersRes.ok) {
-          const fData = await farmersRes.json();
-          toArraySafe(fData).forEach(f => addFarmerRecordToMap(f, f?.cluster || "-"));
-        }
-
-        if (masterFarmersMap.size === 0 && prevRef.size > 0) {
-          prevRef.forEach((v, k) => masterFarmersMap.set(k, v));
-        } else if (masterFarmersMap.size > 0) {
-          localStorage.setItem(KATA_FARMERS_CACHE_KEY, JSON.stringify(Array.from(masterFarmersMap.values())));
-        }
-
-        filterFarmerDropdown();
-        if (showToast) alert(`సింక్ పూర్తయింది! మొత్తం ${masterFarmersMap.size} మంది రైతులు లోడ్ అయ్యారు.`);
       } catch (err) {
-        if (masterFarmersMap.size === 0) loadCachedFarmersIfAny();
-        if (showToast) alert("సింక్ విఫలమైంది!");
+        if (prevRef.size > 0 && masterFarmersMap.size === 0) {
+          prevRef.forEach((v, k) => masterFarmersMap.set(k, v));
+        }
+        setSyncStatus(`<strong>Sync Status:</strong> Sync timeout/ఎర్రర్ వచ్చింది (Cache: ${masterFarmersMap.size}).`, true);
+        if (showToast) alert("సింక్ విఫలమైంది! మళ్లీ ప్రయత్నించండి.");
       } finally {
-        if (syncBtn) syncBtn.textContent = "🔄 Sync Farmers";
+        isSyncingSuppliers = false;
+        if (syncBtn) { syncBtn.disabled = false; syncBtn.textContent = "⚡ Sync Suppliers"; }
       }
     }
 
     function renderKataStatsAndList() {
       const today = getTodayIsoDate();
-      let todayTons = 0, todayCount = 0, totalTons = 0;
+      const todaySlips = kataSlipsCache.filter(s => normalizeDateStr(s.date) === today);
 
-      kataSlipsCache.forEach(s => {
-        const t = parseFloat(s.tons) || 0;
-        totalTons += t;
-        if (normalizeDateStr(s.date) === today) {
-          todayCount++;
-          todayTons += t;
-        }
+      let todayTons = 0;
+      todaySlips.forEach(s => {
+        todayTons += parseFloat(s.tons) || 0;
       });
 
-      document.getElementById("todaySlipsCount").textContent = String(todayCount);
+      document.getElementById("todaySlipsCount").textContent = String(todaySlips.length);
       document.getElementById("todayNetTonsVal").textContent = `${todayTons.toFixed(2)} T`;
-      document.getElementById("totalSlipsCount").textContent = String(kataSlipsCache.length);
-      document.getElementById("totalNetTonsVal").textContent = `${totalTons.toFixed(2)} T`;
+      document.getElementById("totalSlipsCount").textContent = String(todaySlips.length);
+      document.getElementById("totalNetTonsVal").textContent = `${todayTons.toFixed(2)} T`;
 
       const listBox = document.getElementById("recentKataSlipsList");
       if (!listBox) return;
 
-      if (!kataSlipsCache.length) {
-        listBox.innerHTML = `<div style="color:#64748b;">ఈ వేబ్రిడ్జ్ (${activeWbUser?.ccName || ""}) లో ఇంకా ఎంట్రీలు లేవు.</div>`;
+      if (!todaySlips.length) {
+        listBox.innerHTML = `<div style="color:#64748b;">ఈరోజు (${escapeHtml(today)}) ఈ వేబ్రిడ్జ్ (${escapeHtml(activeWbUser?.ccName || "")}) లో ఎంట్రీలు లేవు.</div>`;
         return;
       }
 
-      listBox.innerHTML = kataSlipsCache
+      listBox.innerHTML = todaySlips
         .slice(0, 25)
         .map(s => {
-          const sup = extractSupplierId(s) || "-";
+          const sup1600 = extract1600SupplierId(s) || "-";
+          const supName = extractSupplierName(s) || "Supplier";
+          const safeId = escapeHtml(s.id);
           return `
             <div class="slip-item">
               <div>
-                <strong>Supplier ID: ${sup}</strong> — ${s.farmerName || "Farmer"}<br>
+                <strong>Supplier ID: ${escapeHtml(sup1600)}</strong> — ${escapeHtml(supName)}<br>
                 <span style="color:#64748b;font-size:12px;">
-                  ${normalizeDateStr(s.date)} • ${s.ccName || ""} (${s.sapCode || ""})
-                  ${s.slipNo ? " • " + s.slipNo : ""} • Net: ${s.netKg ?? 0} KG
+                  ${escapeHtml(normalizeDateStr(s.date))} • ${s.cluster ? "Cluster: " + escapeHtml(s.cluster) + " • " : ""}${escapeHtml(s.ccName || "")} (${escapeHtml(s.sapCode || "")})
+                  ${s.slipNo ? " • " + escapeHtml(s.slipNo) : ""} • Net: ${escapeHtml(s.netKg ?? 0)} KG
                 </span><br>
                 <span style="color:#b45309;font-size:11.5px;font-weight:600;">
-                  Unripe: ${s.unripeBunches || 0} | Under Ripe: ${s.underRipeBunches || 0} | Waste: ${s.wasteBunches || 0} | Long Sticks: ${s.longSticks || 0}
+                  Unripe: ${escapeHtml(s.unripeBunches || 0)} | Under Ripe: ${escapeHtml(s.underRipeBunches || 0)} | Waste: ${escapeHtml(s.wasteBunches || 0)} | Long Sticks: ${escapeHtml(s.longSticks || 0)}
                 </span>
               </div>
               <div class="slip-actions">
                 <strong style="color:#0f766e; margin-right:4px;">${(parseFloat(s.tons) || 0).toFixed(3)} T</strong>
-                <button type="button" class="btn-sm-edit" onclick="startEditSlip('${s.id}')">✏️ Edit</button>
-                <button type="button" class="btn-sm-del" onclick="deleteKataSlip('${s.id}')">🗑️</button>
+                <button type="button" class="btn-sm-edit" onclick="startEditSlip('${safeId}')">✏️ Edit</button>
+                <button type="button" class="btn-sm-del" onclick="deleteKataSlip('${safeId}')">🗑️</button>
               </div>
             </div>
           `;
@@ -715,18 +834,19 @@
       document.getElementById("wasteBunches").value = s.wasteBunches ?? 0;
       document.getElementById("longSticks").value = s.longSticks ?? 0;
 
-      const sup = extractSupplierId(s);
+      const sup1600 = extract1600SupplierId(s);
       document.getElementById("farmerSearchInput").value = "";
       filterFarmerDropdown();
 
       const sel = document.getElementById("farmerSelect");
-      const matchedKey = sup ? `SUP_${sup}` : "";
+      const matchedKey = sup1600 ? `SUP1600_${sup1600}` : "";
       if (matchedKey && Array.from(sel.options).some(o => o.value === matchedKey)) sel.value = matchedKey;
 
       updateSupplierInfoBox();
       calculateNetWeight();
 
-      document.getElementById("formModeHeading").textContent = `✏️ ఎంట్రీ సవరణ (Editing: ${sup || s.farmerName})`;
+      const dispName = extractSupplierName(s) || sup1600;
+      document.getElementById("formModeHeading").textContent = `✏️ ఎంట్రీ సవరణ (Editing: ${dispName})`;
       const subBtn = document.getElementById("submitSlipBtn");
       subBtn.textContent = "💾 Update Weighment Slip";
       subBtn.className = "btn btn-update";
@@ -754,34 +874,38 @@
 
     async function deleteKataSlip(slipId) {
       if (!confirm("ఈ కాటా ఎంట్రీని తొలగించాలా?")) return;
+      const targetSlip = kataSlipsCache.find(s => s.id === slipId);
+      const dStr = normalizeDateStr(targetSlip?.date || getTodayIsoDate());
       try {
         const encodedId = encodeURIComponent(slipId);
         await Promise.all([
-          fetch(`${KATA_DB_URL}/${KATA_SLIPS_NODE}/${encodedId}.json`, { method: "DELETE" }),
-          fetch(`${KATA_DB_URL}/${KATA_LEGACY_SLIPS_NODE}/${encodedId}.json`, { method: "DELETE" })
+          fetchWithTimeout(`${KATA_DB_URL}/${KATA_SLIPS_NODE}/${encodedId}.json`, { method: "DELETE" }, 8000, 1),
+          fetchWithTimeout(`${KATA_DB_URL}/${KATA_LEGACY_SLIPS_NODE}/${encodedId}.json`, { method: "DELETE" }, 8000, 1),
+          fetchWithTimeout(`${KATA_DB_URL}/${KATA_TODAY_REC_NODE}/${encodeURIComponent(dStr)}/${encodedId}.json`, { method: "DELETE" }, 8000, 1)
         ]);
         kataSlipsCache = kataSlipsCache.filter(s => s.id !== slipId);
         if (document.getElementById("editingSlipId").value === slipId) cancelEditSlip();
         renderKataStatsAndList();
       } catch (e) {
-        alert("తొలగించడంలో సమస్య వచ్చింది.");
+        alert("తొలగించడంలో సమస్య వచ్చింది (Timeout). మళ్లీ ప్రయత్నించండి.");
       }
     }
 
     async function loadKataSlipsFromFirebase() {
       try {
-        const res = await fetch(`${KATA_DB_URL}/${KATA_SLIPS_NODE}.json?t=${Date.now()}`);
-        if (res.ok) {
-          const obj = await res.json();
-          const allArr = toArraySafe(obj);
+        const r = await fetchJsonFast(`${KATA_DB_URL}/${KATA_SLIPS_NODE}.json`, 7500, 1);
+        if (r.ok && r.data) {
+          const allArr = toArraySafe(r.data);
           const currentWbId = String(activeWbUser?.loginId || "").trim().toLowerCase();
           const currentCc = String(activeWbUser?.ccName || "").trim().toLowerCase();
+          const today = getTodayIsoDate();
 
           kataSlipsCache = allArr
             .filter(s => {
+              if (normalizeDateStr(s.date) !== today) return false;
               const slipWb = String(s.wbLoginId || "").trim().toLowerCase();
               const slipCc = String(s.ccName || "").trim().toLowerCase();
-              if (slipWb) return slipWb === currentWbId;
+              if (slipWb) return slipWb === currentWbId || slipWb === currentCc;
               if (currentCc && slipCc) return slipCc === currentCc;
               return false;
             })
@@ -792,19 +916,21 @@
     }
 
     async function saveWeighmentSlip() {
+      if (isSavingSlip) return;
       const key = document.getElementById("farmerSelect")?.value || "";
       const f = masterFarmersMap.get(key);
       if (!f) {
-        alert("దయచేసి ముందుగా రైతును (Supplier ID) ఎంచుకోండి.");
+        alert("దయచేసి ముందుగా 1600... Supplier ID ఉన్న Supplier ఎంచుకోండి.");
         return;
       }
 
-      const supId = String(f.supplierId || "").trim();
-      if (!supId) {
-        alert("ఈ రైతుకు Supplier ID లేదు.");
+      const sup1600 = extract1600SupplierId(f);
+      if (!sup1600) {
+        alert("ఈ Supplier కు 1600... Supplier ID లేదు.");
         return;
       }
 
+      const supName = String(f.supplierName || f.name || "Supplier").trim();
       const activeWbObj = activeWbUser || weighbridgeCreds[0] || {};
       const dateVal = normalizeDateStr(document.getElementById("slipDate")?.value || getTodayIsoDate());
       const slipNo = (document.getElementById("slipNo")?.value || "").trim();
@@ -826,13 +952,15 @@
       const slipId = isEditing ? editId : `SLIP_${Date.now()}_${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
       const prevRecord = isEditing ? kataSlipsCache.find(x => x.id === editId) : null;
 
+      // Only 1600... supplierId is written (no 1300... owner/SAP, no landId)
       const slipRecord = {
         id: slipId,
         date: dateVal,
         slipNo,
-        supplierId: supId,
+        supplierId: sup1600,
+        supplierName: supName,
         farmerId: f.id || "",
-        farmerName: f.name || "",
+        farmerName: supName,
         cluster: f.cluster || "",
         grossKg,
         tareKg,
@@ -850,58 +978,80 @@
         updatedAt: Date.now()
       };
 
+      isSavingSlip = true;
       const subBtn = document.getElementById("submitSlipBtn");
       subBtn.disabled = true;
       subBtn.textContent = "⏳ Saving...";
 
       try {
         const encodedId = encodeURIComponent(slipId);
-        const [putV2, putLegacy] = await Promise.all([
-          fetch(`${KATA_DB_URL}/${KATA_SLIPS_NODE}/${encodedId}.json`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(slipRecord)
-          }),
-          fetch(`${KATA_DB_URL}/${KATA_LEGACY_SLIPS_NODE}/${encodedId}.json`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(slipRecord)
-          })
-        ]);
-        if (!putV2.ok && !putLegacy.ok) throw new Error("Firebase write failed");
+        const bodyStr = JSON.stringify(slipRecord);
+        const putOpts = { method: "PUT", headers: { "Content-Type": "application/json" }, body: bodyStr };
 
-        await loadKataSlipsFromFirebase();
+        const [putV2, putLegacy, putTodayRec] = await Promise.all([
+          fetchWithTimeout(`${KATA_DB_URL}/${KATA_SLIPS_NODE}/${encodedId}.json`, putOpts, 9000, 1).catch(() => null),
+          fetchWithTimeout(`${KATA_DB_URL}/${KATA_LEGACY_SLIPS_NODE}/${encodedId}.json`, putOpts, 9000, 1).catch(() => null),
+          fetchWithTimeout(`${KATA_DB_URL}/${KATA_TODAY_REC_NODE}/${encodeURIComponent(dateVal)}/${encodedId}.json`, putOpts, 9000, 1).catch(() => null)
+        ]);
+
+        const okCount = [putV2, putLegacy, putTodayRec].filter(r => r && r.ok).length;
+        if (okCount === 0) throw new Error("Firebase write timeout/failed");
+
+        const filtered = kataSlipsCache.filter(x => x.id !== slipId);
+        kataSlipsCache = [slipRecord, ...filtered].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        renderKataStatsAndList();
         cancelEditSlip();
-        alert("ఎంట్రీ విజయవంతంగా సేవ్ అయ్యింది!");
+        alert(okCount === 3
+          ? "ఎంట్రీ సేవ్ అయ్యింది మరియు FA App సింక్ కోసం పంపబడింది!"
+          : `ఎంట్రీ సేవ్ అయ్యింది (${okCount}/3 nodes synced).`
+        );
       } catch (err) {
-        alert("సేవ్ చేయడంలో సమస్య వచ్చింది.");
+        alert("సేవ్ చేయడంలో Timeout / సమస్య వచ్చింది. మళ్లీ Save నొక్కండి.");
       } finally {
+        isSavingSlip = false;
         subBtn.disabled = false;
         const stillEditing = Boolean(document.getElementById("editingSlipId")?.value);
         subBtn.textContent = stillEditing ? "💾 Update Weighment Slip" : "💾 Save Weighment Slip";
       }
     }
 
+    function sanitizeCsvCell(val) {
+      let s = String(val ?? "");
+      if (/^[=+\-@]/.test(s)) s = "'" + s;
+      return `"${s.replace(/"/g, '""')}"`;
+    }
+
     function exportKataSlipsCsv() {
       if (!kataSlipsCache.length) {
-        alert("ఎగుమతి చేయడానికి ఎంట్రీలు లేవు.");
+        alert("ఈరోజు ఎగుమతి చేయడానికి ఎంట్రీలు లేవు.");
         return;
       }
       const headers = [
-        "Date", "SlipNo", "SupplierId", "FarmerName", "Cluster",
+        "Date", "SlipNo", "SupplierId", "SupplierName", "Cluster",
         "GrossKG", "TareKG", "NetKG", "Tons",
         "UnripeBunches", "UnderRipeBunches", "WasteBunches", "LongSticks",
         "LoginID", "CC_Name", "Code", "SAP_Code"
       ];
       const rows = kataSlipsCache.map(s => [
-        normalizeDateStr(s.date), s.slipNo || "", extractSupplierId(s),
-        `"${String(s.farmerName || "").replace(/"/g, '""')}"`,
-        s.cluster || "",
-        s.grossKg ?? "", s.tareKg ?? "", s.netKg ?? "", s.tons ?? 0,
-        s.unripeBunches ?? 0, s.underRipeBunches ?? 0, s.wasteBunches ?? 0, s.longSticks ?? 0,
-        s.wbLoginId || "", s.ccName || "", s.code || "", s.sapCode || ""
+        sanitizeCsvCell(normalizeDateStr(s.date)),
+        sanitizeCsvCell(s.slipNo || ""),
+        sanitizeCsvCell(extract1600SupplierId(s)),
+        sanitizeCsvCell(extractSupplierName(s) || ""),
+        sanitizeCsvCell(s.cluster || ""),
+        sanitizeCsvCell(s.grossKg ?? ""),
+        sanitizeCsvCell(s.tareKg ?? ""),
+        sanitizeCsvCell(s.netKg ?? ""),
+        sanitizeCsvCell(s.tons ?? 0),
+        sanitizeCsvCell(s.unripeBunches ?? 0),
+        sanitizeCsvCell(s.underRipeBunches ?? 0),
+        sanitizeCsvCell(s.wasteBunches ?? 0),
+        sanitizeCsvCell(s.longSticks ?? 0),
+        sanitizeCsvCell(s.wbLoginId || ""),
+        sanitizeCsvCell(s.ccName || ""),
+        sanitizeCsvCell(s.code || ""),
+        sanitizeCsvCell(s.sapCode || "")
       ]);
-      const csv = [headers.join(","), ...rows.map(r => r.join(","))].join("\n");
+      const csv = "\uFEFF" + [headers.map(sanitizeCsvCell).join(","), ...rows.map(r => r.join(","))].join("\r\n");
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
